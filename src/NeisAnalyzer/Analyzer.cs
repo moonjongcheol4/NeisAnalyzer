@@ -24,6 +24,7 @@ namespace NeisAnalyzer
         public double? Final;            // 최종 점수
         public double? AchievementBasisValue;
         public string Achievement;       // A~E
+        public string FixedAchievement;  // 추정 분할점수를 쓸 때: 고정 분할점수(90·80·70·60)였다면 받았을 성취도
         public int? GradeRank, ClassRank;
         public bool Boundary;            // 성취도 경계
         public string BoundaryNote;      // 예: "A 경계(-0.4)"
@@ -135,6 +136,7 @@ namespace NeisAnalyzer
         public int Count => Ranked.Count;
         public double Mean, Median, Sd, Max, Min;
         public Dictionary<string, int> AchievementCounts = new Dictionary<string, int>();
+        public Dictionary<string, int> FixedAchievementCounts = new Dictionary<string, int>();   // 추정 분할점수일 때 비교용(고정 90·80·70·60)
         public int[] Histogram = new int[10];   // 0~9, 10~19, ..., 90~100
         public Dictionary<int, int[]> ClassHistogram = new Dictionary<int, int[]>();
         public double? PerfWrittenCorr;
@@ -177,9 +179,15 @@ namespace NeisAnalyzer
                 w.Add($"[{System.IO.Path.GetFileName(f.Path)}] {(f.Error != null ? "읽는 중 문제: " + f.Error : "나이스 정오표·수행평가·일람표가 아니어서 건너뜁니다.")}");
             if (ok.Count == 0) { w.Add("분석할 수 있는 나이스 파일이 없습니다."); return w; }
 
+            string SubjectKey(string v) => System.Text.RegularExpressions.Regex.Replace(System.Text.RegularExpressions.Regex.Replace(v, @"\s+", ""), @"\(\d+\)$", "");
             foreach (var g in new[] { "학년도", "학기", "학년", "과목" })
             {
                 var vals = ok.Select(f => g == "학년도" ? f.Header.Year.ToString() : g == "학기" ? f.Header.Semester.ToString() : g == "학년" ? f.Header.Grade.ToString() : (f.Header.Subject ?? "")).Distinct().ToList();
+                if (g == "과목")
+                {   // 띄어쓰기·끝의 학점 표시 "(3)"만 다른 경우는 같은 과목으로 본다 (강의실 번호는 과목마다 따로 매겨지므로 다른 과목은 꼭 경고)
+                    var keys = vals.Where(v => v.Length > 0).Select(SubjectKey).Distinct().ToList();
+                    if (keys.Count <= 1) continue;
+                }
                 if (vals.Count > 1) w.Add($"{g}이(가) 서로 다른 파일이 섞여 있습니다: {string.Join(", ", vals)}");
             }
             var answers = ok.Where(f => f.Kind == NeisFileKind.AnswerSheet).ToList();
@@ -365,6 +373,7 @@ namespace NeisAnalyzer
                     st.Final = Rounding.Round(final, s.FinalDecimals);
                     st.AchievementBasisValue = s.Basis == AchievementBasis.RoundedInteger ? Rounding.Round(st.Final.Value, 0) : st.Final.Value;
                     st.Achievement = Grade(st.AchievementBasisValue.Value, s);
+                    if (s.EstimatedCuts) st.FixedAchievement = GradeWith(st.AchievementBasisValue.Value, AnalysisSettings.FixedCuts);
                     // 경계
                     foreach (var pair in new[] { ("A", s.A), ("B", s.B), ("C", s.C), ("D", s.D) })
                     {
@@ -405,6 +414,7 @@ namespace NeisAnalyzer
                 var finals = r.Ranked.Select(x => x.Final.Value).ToList();
                 r.Mean = finals.Average(); r.Median = Median(finals); r.Sd = Sd(finals); r.Max = finals.Max(); r.Min = finals.Min();
                 foreach (var g in Grades) r.AchievementCounts[g] = r.Ranked.Count(x => x.Achievement == g);
+                if (s.EstimatedCuts) foreach (var g in Grades) r.FixedAchievementCounts[g] = r.Ranked.Count(x => x.FixedAchievement == g);
                 foreach (var st in r.Ranked) r.Histogram[Bin(st.Final.Value)]++;
             }
 
@@ -681,7 +691,10 @@ namespace NeisAnalyzer
             foreach (var e in r.Exams)
                 r.Notes.Add($"지필평가 {e}: 반영 비율 {(s.ExamRatios.ContainsKey(e) ? s.ExamRatios[e] : 0):0.##}% (환산 점수 = 원점수 ÷ 만점 × 비율, 소수 {s.WrittenDecimals}자리에서 반올림)");
             r.Notes.Add($"최종 점수 = 수행 합계 + 지필 환산 점수 (소수 {s.FinalDecimals}자리, 반올림은 '5 이상 올림' 방식)");
-            r.Notes.Add($"성취도 기준: A {s.A:0.##}점 이상, B {s.B:0.##}점 이상, C {s.C:0.##}점 이상, D {s.D:0.##}점 이상, 그 미만 E");
+            r.Notes.Add((s.EstimatedCuts ? "성취도 기준(추정 분할점수, 직접 입력)" : "성취도 기준(고정 분할점수)") + $": A {s.A:0.##}점 이상, B {s.B:0.##}점 이상, C {s.C:0.##}점 이상, D {s.D:0.##}점 이상, 그 미만 E");
+            if (s.EstimatedCuts && s.Basis == AchievementBasis.RoundedInteger && new[] { s.A, s.B, s.C, s.D }.Any(c => Math.Abs(c - Math.Round(c)) > 1e-9))
+                r.Warnings.Add("추정 분할점수에 소수가 있는데 성취도 판정을 '정수로 반올림한 점수'로 했습니다. 예) 84.4점 → 84점이 되어 84.35 기준에 못 미칠 수 있습니다. 학교 학업성적관리규정을 확인하고, 보통은 '반올림 전 점수 그대로'를 고르세요.");
+            if (s.EstimatedCuts) r.Notes.Add("'4.성취도 분석' 시트에 고정 분할점수(90·80·70·60)였을 때의 성취도 분포를 함께 비교해 두었습니다.");
             r.Notes.Add(s.Basis == AchievementBasis.RoundedInteger
                 ? "성취도 판정 점수: 최종 점수를 소수 첫째 자리에서 반올림한 정수(학교생활기록부 원점수 방식). 예) 89.5 → 90 → A"
                 : "성취도 판정 점수: 반올림하지 않은 최종 점수. 예) 89.5 → B");
@@ -737,7 +750,8 @@ namespace NeisAnalyzer
         }
 
         // ---------- 도우미 ----------
-        public static string Grade(double v, AnalysisSettings s) => v >= s.A ? "A" : v >= s.B ? "B" : v >= s.C ? "C" : v >= s.D ? "D" : "E";
+        public static string Grade(double v, AnalysisSettings s) => GradeWith(v, new[] { s.A, s.B, s.C, s.D });
+        public static string GradeWith(double v, double[] cuts) => v >= cuts[0] - 1e-9 ? "A" : v >= cuts[1] - 1e-9 ? "B" : v >= cuts[2] - 1e-9 ? "C" : v >= cuts[3] - 1e-9 ? "D" : "E";
         static int Bin(double v) { int b = (int)Math.Floor(v / 10); return Math.Max(0, Math.Min(9, b)); }
         public static string BinLabel(int b) => b == 9 ? "90~100" : $"{b * 10}~{b * 10 + 9}";
 

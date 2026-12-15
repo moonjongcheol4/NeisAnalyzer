@@ -355,7 +355,7 @@ namespace NeisAnalyzer
         // ===================== 4. 성취도 분석 =====================
         static void WriteAchievement(ExcelPackage pkg, AnalysisResult r)
         {
-            var s = new Sheet(pkg, "4.성취도 분석", "성취도 분석", $"학년·반별 A~E 인원과 비율입니다. 기준: A {r.Settings.A:0.##} / B {r.Settings.B:0.##} / C {r.Settings.C:0.##} / D {r.Settings.D:0.##} 이상, 그 미만 E.");
+            var s = new Sheet(pkg, "4.성취도 분석", "성취도 분석", $"학년·반별 A~E 인원과 비율입니다. 기준{(r.Settings.EstimatedCuts ? "(추정 분할점수)" : "")}: A {r.Settings.A:0.##} / B {r.Settings.B:0.##} / C {r.Settings.C:0.##} / D {r.Settings.D:0.##} 이상, 그 미만 E.");
             s.Section("학년·반별 성취도 인원");
             int hr = s.Header("구분", "인원", "A", "B", "C", "D", "E", "A 비율", "B 비율", "C 비율", "D 비율", "E 비율");
             int firstData = s.Row;
@@ -385,6 +385,22 @@ namespace NeisAnalyzer
                 ((ExcelPieChart)pie).DataLabel.ShowPercent = true; ((ExcelPieChart)pie).DataLabel.ShowCategory = true;
             }
 
+            if (r.Settings.EstimatedCuts && r.Count > 0)
+            {
+                s.Section("추정 분할점수 vs 고정 분할점수(90·80·70·60) 비교  — 추정 분할점수가 적절했는지 판단하는 참고 자료");
+                s.Header("방식", "A 기준", "B 기준", "C 기준", "D 기준", "A", "B", "C", "D", "E");
+                var est = new List<object> { "추정 분할점수(이번 분석)", r.Settings.A, r.Settings.B, r.Settings.C, r.Settings.D };
+                foreach (var g in Analyzer.Grades) est.Add($"{r.AchievementCounts[g]}명 ({(double)r.AchievementCounts[g] / r.Count:P0})");
+                s.Cells(LightBlue, est.ToArray());
+                var fix = new List<object> { "고정 분할점수였다면", 90.0, 80.0, 70.0, 60.0 };
+                foreach (var g in Analyzer.Grades) fix.Add($"{r.FixedAchievementCounts[g]}명 ({(double)r.FixedAchievementCounts[g] / r.Count:P0})");
+                s.Cells(fix.ToArray());
+                int up = r.Ranked.Count(x => x.FixedAchievement != null && string.CompareOrdinal(x.Achievement, x.FixedAchievement) < 0);
+                int down = r.Ranked.Count(x => x.FixedAchievement != null && string.CompareOrdinal(x.Achievement, x.FixedAchievement) > 0);
+                s.Text($"추정 분할점수 때문에 성취도가 달라진 학생: {up + down}명 (고정보다 높아짐 {up}명, 낮아짐 {down}명)");
+                s.Text("시험이 어려웠다면 추정 분할점수가 고정보다 낮게 잡혀 성취도가 올라가는 것이 자연스럽습니다. 차이가 너무 크거나 반대 방향이면 문항 난이도 추정을 다시 살펴보세요.");
+            }
+
             // 성취도별 평균·표준편차 (KICE 성취도분석표 양식)
             s.Section("성취도별 인원·평균·표준편차  (교육과정평가원 성취도분석표와 같은 구성)");
             var lcols = new List<string> { "성취도", "인원", "비율", "최종 점수\n평균", "최종 점수\n표준편차", "최저", "최고" };
@@ -412,7 +428,8 @@ namespace NeisAnalyzer
             foreach (var st in r.Ranked.Where(x => x.Boundary).OrderByDescending(x => x.Final))
                 s.Cells(Yellow, Cat(WhoVals(r, st), F2(st.Final.Value), st.Achievement, st.BoundaryNote, (double)st.GradeRank.Value));
             if (!r.Ranked.Any(x => x.Boundary)) s.Text("경계에 있는 학생이 없습니다.");
-            s.Explain("성취도", "성취도별통계", "성취도경계");
+            if (r.Settings.EstimatedCuts) s.Explain("성취도", "추정분할점수", "성취도별통계", "성취도경계");
+            else s.Explain("성취도", "성취도별통계", "성취도경계");
         }
 
         // ===================== 5. 반별 비교 =====================

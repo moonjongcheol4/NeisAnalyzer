@@ -16,9 +16,11 @@ namespace NeisAnalyzer
             Console.OutputEncoding = Encoding.UTF8;
             var files = new List<string>();
             string outPath = null;
+            double[] cuts = null;
             for (int i = 1; i < args.Length; i++)
             {
                 if (args[i] == "--out" && i + 1 < args.Length) { outPath = args[++i]; continue; }
+                if (args[i] == "--cuts" && i + 1 < args.Length) { cuts = args[++i].Split(',').Select(x => double.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray(); continue; }   // 추정 분할점수 시험용: --cuts 84.35,72.1,61.5,50.2
                 if (Directory.Exists(args[i])) files.AddRange(Directory.GetFiles(args[i], "*.xlsx").Where(f => !Path.GetFileName(f).StartsWith("~$")));
                 else files.Add(args[i]);
             }
@@ -28,6 +30,7 @@ namespace NeisAnalyzer
             foreach (var d in detected) Console.WriteLine($"  [{Path.GetFileName(d.Path)}] {d.Label}");
 
             var settings = Analyzer.DefaultSettings(detected);
+            if (cuts != null && cuts.Length == 4) { settings.EstimatedCuts = true; settings.A = cuts[0]; settings.B = cuts[1]; settings.C = cuts[2]; settings.D = cuts[3]; }
             Console.WriteLine("== 기본 설정 ==");
             foreach (var a in settings.PerfAreas) Console.WriteLine($"  수행 {a.Name}: 만점 {a.Max}, 비율 {a.Ratio}%");
             foreach (var e in settings.ExamRatios) Console.WriteLine($"  지필 {e.Key}: 비율 {e.Value}%");

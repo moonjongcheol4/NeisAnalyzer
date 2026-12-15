@@ -32,6 +32,7 @@ namespace NeisAnalyzer
         TextBox _warnBox;
         DataGridView _perfGrid, _examGrid;
         NumericUpDown _numA, _numB, _numC, _numD, _numBoundary;
+        ComboBox _cmbCutMode;
         ComboBox _cmbWrittenDec, _cmbFinalDec, _cmbBasis;
         Label _ratioSum, _status;
         Button _btnRun, _btnOpen, _btnOpenFolder, _btnClear, _btnPick;
@@ -156,8 +157,25 @@ namespace NeisAnalyzer
             settings.Controls.Add(_ratioSum);
 
             settings.Controls.Add(SmallLabel("성취도 기준 (이 점수 이상이면 해당 성취도, D 미만은 E)"));
+            _cmbCutMode = MakeCombo(new[] { "고정 분할점수 (A 90 · B 80 · C 70 · D 60)", "추정 분할점수 (고등학교: 나이스에서 확정한 점수 직접 입력)" }, 0);
+            _cmbCutMode.Margin = new Padding(S(4), S(2), 0, S(4));
+            _cmbCutMode.Width = S(440);
+            settings.Controls.Add(_cmbCutMode);
             var gradeRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, S(8)) };
             _numA = MakeNum(90); _numB = MakeNum(80); _numC = MakeNum(70); _numD = MakeNum(60);
+            _cmbCutMode.SelectedIndexChanged += (s, e) =>
+            {
+                bool est = _cmbCutMode.SelectedIndex == 1;
+                var nums = new[] { _numA, _numB, _numC, _numD };
+                for (int i = 0; i < 4; i++)
+                {
+                    nums[i].DecimalPlaces = est ? 2 : 0;
+                    nums[i].Increment = est ? 0.01m : 1m;
+                    if (!est) nums[i].Value = (decimal)AnalysisSettings.FixedCuts[i];   // 고정으로 돌아오면 90·80·70·60
+                }
+                // 추정 분할점수는 소수(예: 84.35)라서, 정수로 반올림한 뒤 비교하면 84.4점이 84점이 되어 B가 되는 문제가 생긴다
+                if (_cmbBasis != null) _cmbBasis.SelectedIndex = est ? 1 : 0;
+            };
             foreach (var p in new[] { ("A", _numA), ("B", _numB), ("C", _numC), ("D", _numD) })
             {
                 gradeRow.Controls.Add(new Label { Text = p.Item1 + " :", AutoSize = true, Padding = new Padding(S(8), S(8), 0, 0), Font = BoldFont });
@@ -331,6 +349,7 @@ namespace NeisAnalyzer
                 if (k != null && double.TryParse(Convert.ToString(r.Cells[1].Value), out v)) s.ExamRatios[k] = v;
             }
             s.A = (double)_numA.Value; s.B = (double)_numB.Value; s.C = (double)_numC.Value; s.D = (double)_numD.Value;
+            s.EstimatedCuts = _cmbCutMode.SelectedIndex == 1;
             s.WrittenDecimals = 2 - _cmbWrittenDec.SelectedIndex;
             s.FinalDecimals = 2 - _cmbFinalDec.SelectedIndex;
             s.Basis = _cmbBasis.SelectedIndex == 0 ? AchievementBasis.RoundedInteger : AchievementBasis.FinalScore;

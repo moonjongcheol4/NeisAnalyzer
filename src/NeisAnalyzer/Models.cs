@@ -156,6 +156,8 @@ namespace NeisAnalyzer
         public List<PerfArea> PerfAreas = new List<PerfArea>();
         public Dictionary<string, double> ExamRatios = new Dictionary<string, double>(); // 고사명 → 반영 비율(%)
         public double A = 90, B = 80, C = 70, D = 60;
+        public bool EstimatedCuts;             // true: 추정 분할점수(고교, 나이스에서 확정한 점수를 직접 입력), false: 고정 분할점수
+        public static readonly double[] FixedCuts = { 90, 80, 70, 60 };
         public int WrittenDecimals = 2;        // 지필 환산 점수 소수 자릿수
         public int FinalDecimals = 2;          // 최종 점수 소수 자릿수
         public AchievementBasis Basis = AchievementBasis.RoundedInteger;

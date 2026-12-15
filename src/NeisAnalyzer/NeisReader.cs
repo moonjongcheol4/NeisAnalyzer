@@ -67,6 +67,10 @@ namespace NeisAnalyzer
         static ExamHeader ParseHeader(Grid g, int maxRow)
         {
             var h = new ExamHeader();
+            bool lectureTitle = false;   // 제목에 "강의실별"이 있으면 숫자만 있는 번호를 강의실로 본다
+            for (int r = 1; r <= maxRow; r++)
+                for (int c = 1; c <= g.MaxCol; c++)
+                    if ((g.Text(r, c) ?? "").Replace(" ", "").Contains("강의실별")) lectureTitle = true;
             for (int r = 1; r <= maxRow; r++)
             {
                 for (int c = 1; c <= g.MaxCol; c++)
@@ -84,14 +88,19 @@ namespace NeisAnalyzer
                             else if (h.ExamName == null && (tok.Contains("고사") || tok.Contains("시험") || Regex.IsMatch(tok, @"^\d+\s*차"))) h.ExamName = tok;   // "3학년 기말고사", "1차 시험", "2차 지필평가" 등
                             else if ((m = Regex.Match(tok, @"(\d+)\s*학년")).Success) h.Grade = int.Parse(m.Groups[1].Value);
                             else if ((m = Regex.Match(tok, @"^(\d+)\s*(반|강의실)$")).Success) { h.ClassNo = int.Parse(m.Groups[1].Value); h.LectureWord = m.Groups[2].Value == "강의실"; }
-                            else if (tok == "주간" || tok == "야간") { }
+                            else if (!h.ClassNo.HasValue && h.Grade > 0 && (m = Regex.Match(tok, @"^(\d+)$")).Success)
+                            {   // 고교 '수행평가 강의실별 일람표': "2026학년도 1학기 주간 일반계 2학년 2" 처럼 강의실 번호가 숫자만 있음
+                                h.ClassNo = int.Parse(m.Groups[1].Value);
+                                h.LectureWord = lectureTitle;
+                            }
+                            else if (tok == "주간" || tok == "야간" || tok == "일반계" || tok == "전문계" || tok == "특성화") { }
                             else if (h.Subject == null && !tok.Contains("강의실")) h.Subject = tok;
                         }
                     }
                     if (t.Contains("교과목") && t.Contains(":"))
                     {
-                        var m = Regex.Match(t, @"교과목\s*:\s*([^\s]+)");
-                        if (m.Success) h.Subject = m.Groups[1].Value;
+                        var m = Regex.Match(t, @"교과목\s*:\s*(.+?)(\s{2,}|$)");
+                        if (m.Success) h.Subject = m.Groups[1].Value.Trim();
                     }
                     if (t.Contains("고사") && t.Contains(":") && h.ExamName == null)
                     {
@@ -269,9 +278,9 @@ namespace NeisAnalyzer
             int hdrRow = g.FindRow(t => Compact(t) == "반/번호");
             if (hdrRow < 0) throw new Exception("수행평가 일람표에서 반/번호 머리글을 찾지 못했습니다.");
             int hdrCol = g.FindColInRow(hdrRow, t => Compact(t) == "반/번호");
-            int nameCol = g.FindColInRow(hdrRow, t => t.Trim() == "성명");
-            int sumCol = g.FindColInRow(hdrRow, t => t.Trim() == "합계");
-            int noteCol = g.FindColInRow(hdrRow, t => t.Trim() == "비고");
+            int nameCol = g.FindColInRow(hdrRow, t => Compact(t) == "성명");
+            int sumCol = g.FindColInRow(hdrRow, t => Compact(t) == "합계");
+            int noteCol = g.FindColInRow(hdrRow, t => Compact(t) == "비고");
             if (nameCol < 0 || sumCol < 0) throw new Exception("수행평가 일람표에서 성명·합계 열을 찾지 못했습니다.");
             int idCol = hdrCol + 1;
 

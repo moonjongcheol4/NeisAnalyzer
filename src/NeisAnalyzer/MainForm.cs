@@ -12,11 +12,13 @@ namespace NeisAnalyzer
     /// <summary>프로그램 메인 창: 파일 끌어다 놓기 → 설정 확인 → 분석 시작 → 결과 열기</summary>
     public class MainForm : Form
     {
-        static readonly Color Blue = Color.FromArgb(31, 78, 121);
-        static readonly Color LightBlue = Color.FromArgb(221, 235, 247);
-        static readonly Color Accent = Color.FromArgb(0, 120, 212);
-        // 글꼴: 맑은 고딕이 없는 컴퓨터에서는 시스템 기본 글꼴로 대신한다.
-        readonly Font BaseFont, BoldFont, TitleFont, DropFont;
+        static readonly Color DeepGreen = Color.FromArgb(27, 92, 56);      // 제목·강조 글자 (진한 초록)
+        static readonly Color SoftGreen = Color.FromArgb(230, 242, 234);
+        static readonly Color Accent = Color.FromArgb(33, 115, 70);     // 한결에서 이 프로그램의 색 (초록)
+        static readonly Color Back = Color.FromArgb(243, 244, 241);
+        // 글꼴: 한결에서 고른 글꼴을 따라가고, 한결이 없으면 맑은 고딕(없으면 시스템 기본 글꼴)을 쓴다.
+        // 글자를 넣는 칸과 표는 한결 글꼴로 그릴 수 없어서 늘 맑은 고딕(InputFont)이다.
+        readonly Font BaseFont, BoldFont, TitleFont, DropFont, InputFont, InputBold;
         // 화면 배율: 다른 컴퓨터의 "텍스트 크기 125%·150%" 설정에서는 글자가 커지므로,
         // 픽셀로 정한 모든 크기(줄 높이·단추 너비 등)도 같은 비율로 키워야 글자가 겹치지 않는다.
         readonly float _scale;
@@ -47,15 +49,17 @@ namespace NeisAnalyzer
             _scale = simulateScale > 0 ? simulateScale : dpi / 96f;
             float fontScale = simulateScale > 0 ? simulateScale : 1f;   // 실제 고배율 화면에서는 글꼴이 저절로 커진다
             string family = FontFamily.Families.Any(f => f.Name == "맑은 고딕") ? "맑은 고딕" : SystemFonts.MessageBoxFont.FontFamily.Name;
-            BaseFont = new Font(family, 11f * fontScale);
-            BoldFont = new Font(family, 11f * fontScale, FontStyle.Bold);
-            TitleFont = new Font(family, 18f * fontScale, FontStyle.Bold);
-            DropFont = new Font(family, 12f * fontScale, FontStyle.Bold);
+            InputFont = new Font(family, 11f * fontScale);
+            InputBold = new Font(family, 11f * fontScale, FontStyle.Bold);
+            BaseFont = SamTheme.Make(11f * fontScale, false) ?? InputFont;
+            BoldFont = SamTheme.Make(11f * fontScale, true) ?? InputBold;
+            TitleFont = SamTheme.Make(18f * fontScale, true) ?? new Font(family, 18f * fontScale, FontStyle.Bold);
+            DropFont = SamTheme.Make(12f * fontScale, true) ?? new Font(family, 12f * fontScale, FontStyle.Bold);
 
-            Text = "나이스 성적 분석";
+            Text = "성적 · 나이스 성적 분석";
             AutoScaleMode = AutoScaleMode.None;   // 크기는 S()로 직접 배율을 적용한다
-            Font = BaseFont;
-            BackColor = Color.White;
+            Font = InputFont;
+            BackColor = Back;
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new Size(S(900), S(640));
             var wa = Screen.PrimaryScreen.WorkingArea;
@@ -63,7 +67,7 @@ namespace NeisAnalyzer
             if (S(1240) > wa.Width || S(860) > wa.Height) WindowState = FormWindowState.Maximized;   // 작은 화면(노트북)에서는 최대화
             AllowDrop = true;
             DragEnter += OnDragEnter; DragDrop += OnDragDrop;
-            try { Icon = SystemIcons.Application; } catch { }
+            try { Icon = SamTheme.LoadIcon("neis") ?? Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             BuildUi();
         }
 
@@ -81,7 +85,7 @@ namespace NeisAnalyzer
             // --- 제목 (글자가 커져도 겹치지 않도록 모두 AutoSize) ---
             var head = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 2, Margin = new Padding(0, 0, 0, S(6)) };
             head.RowStyles.Add(new RowStyle(SizeType.AutoSize)); head.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            var title = new Label { Text = "나이스 성적 분석", Font = TitleFont, ForeColor = Blue, AutoSize = true, Margin = new Padding(0, 0, 0, S(4)) };
+            var title = new SmoothLabel { Text = "성적 분석", Font = TitleFont, ForeColor = DeepGreen, AutoSize = true, Margin = new Padding(0, 0, 0, S(4)) };
             var sub = new Label
             {
                 Text = "나이스에서 아래 세 가지를 엑셀로 저장한 뒤, 파일 이름을 바꾸지 말고 모두 아래 상자에 끌어다 놓으세요. (반 수만큼 ①·③ 파일을 함께 넣습니다)\n" +
@@ -102,14 +106,14 @@ namespace NeisAnalyzer
             left.RowStyles.Add(new RowStyle(SizeType.Percent, 38));
             root.Controls.Add(left, 0, 1);
 
-            _dropZone = new Panel { Dock = DockStyle.Fill, BackColor = LightBlue, AllowDrop = true, Margin = new Padding(0, 0, 0, S(6)) };
+            _dropZone = new Panel { Dock = DockStyle.Fill, BackColor = SoftGreen, AllowDrop = true, Margin = new Padding(0, 0, 0, S(6)) };
             _dropZone.Paint += (s, e) =>
             {
                 using (var pen = new Pen(Accent, 2) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dash })
                     e.Graphics.DrawRectangle(pen, 2, 2, _dropZone.Width - 5, _dropZone.Height - 5);
             };
             _dropZone.Resize += (s, e) => _dropZone.Invalidate();
-            _dropLabel = new Label { Text = "📂  여기에 나이스 엑셀 파일을 끌어다 놓으세요 (여러 개 한꺼번에 가능)\n파일이 든 폴더를 통째로 끌어다 놓아도 됩니다.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = DropFont, ForeColor = Blue, AllowDrop = true };
+            _dropLabel = new SmoothLabel { Text = "여기에 나이스 엑셀 파일을 끌어다 놓으세요 (여러 개 한꺼번에 가능)\n파일이 든 폴더를 통째로 끌어다 놓아도 됩니다.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = DropFont, ForeColor = DeepGreen, AllowDrop = true };
             _dropZone.Controls.Add(_dropLabel);
             foreach (Control c in new Control[] { _dropZone, _dropLabel }) { c.DragEnter += OnDragEnter; c.DragDrop += OnDragDrop; }
             _dropLabel.Click += (s, e) => PickFiles();
@@ -121,7 +125,7 @@ namespace NeisAnalyzer
             btnRow.Controls.Add(_btnPick); btnRow.Controls.Add(_btnClear);
             left.Controls.Add(btnRow, 0, 1);
 
-            _fileList = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, GridLines = true, HeaderStyle = ColumnHeaderStyle.Nonclickable, Margin = new Padding(0, S(6), 0, S(6)), AllowDrop = true };
+            _fileList = new ListView { Font = InputFont, Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, GridLines = true, HeaderStyle = ColumnHeaderStyle.Nonclickable, Margin = new Padding(0, S(6), 0, S(6)), AllowDrop = true };
             _fileList.Columns.Add("상태", S(50)); _fileList.Columns.Add("종류", S(100)); _fileList.Columns.Add("내용", S(330)); _fileList.Columns.Add("파일 이름", S(200));
             _fileList.DragEnter += OnDragEnter; _fileList.DragDrop += OnDragDrop;
             _fileList.KeyDown += (s, e) => { if (e.KeyCode == Keys.Delete) RemoveSelected(); };
@@ -129,13 +133,13 @@ namespace NeisAnalyzer
             left.Controls.Add(_fileList, 0, 2);
 
             var warnPanel = new Panel { Dock = DockStyle.Fill };
-            var warnTitle = new Label { Text = "확인이 필요한 사항", Font = BoldFont, ForeColor = Blue, Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(0, 0, 0, S(4)) };
-            _warnBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BackColor = Color.FromArgb(255, 251, 240), BorderStyle = BorderStyle.FixedSingle };
+            var warnTitle = new SmoothLabel { Text = "확인이 필요한 사항", Font = BoldFont, ForeColor = DeepGreen, Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(0, 0, 0, S(4)) };
+            _warnBox = new TextBox { Font = InputFont, Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BackColor = Color.FromArgb(255, 251, 240), BorderStyle = BorderStyle.FixedSingle };
             warnPanel.Controls.Add(_warnBox); warnPanel.Controls.Add(warnTitle);
             left.Controls.Add(warnPanel, 0, 3);
 
             // --- 오른쪽: 설정 ---
-            var right = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(S(8), 0, 0, 0), BackColor = Color.FromArgb(250, 251, 253) };
+            var right = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(S(8), 0, 0, 0), BackColor = Back };
             root.Controls.Add(right, 0, 1); root.SetColumn(right, 1);
             var settings = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
             right.Controls.Add(settings);
@@ -153,7 +157,7 @@ namespace NeisAnalyzer
             _examGrid.Columns[0].ReadOnly = true;
             _examGrid.CellValueChanged += (s, e) => UpdateRatioSum();
             settings.Controls.Add(_examGrid);
-            _ratioSum = new Label { AutoSize = true, Font = BoldFont, Margin = new Padding(S(4), S(2), 0, S(10)) };
+            _ratioSum = new SmoothLabel { AutoSize = true, Font = BoldFont, Margin = new Padding(S(4), S(2), 0, S(10)) };
             settings.Controls.Add(_ratioSum);
 
             settings.Controls.Add(SmallLabel("성취도 기준 (이 점수 이상이면 해당 성취도, D 미만은 E)"));
@@ -178,7 +182,7 @@ namespace NeisAnalyzer
             };
             foreach (var p in new[] { ("A", _numA), ("B", _numB), ("C", _numC), ("D", _numD) })
             {
-                gradeRow.Controls.Add(new Label { Text = p.Item1 + " :", AutoSize = true, Padding = new Padding(S(8), S(8), 0, 0), Font = BoldFont });
+                gradeRow.Controls.Add(new SmoothLabel { Text = p.Item1 + " :", AutoSize = true, Padding = new Padding(S(8), S(8), 0, 0), Font = BoldFont });
                 gradeRow.Controls.Add(p.Item2);
             }
             settings.Controls.Add(gradeRow);
@@ -194,13 +198,13 @@ namespace NeisAnalyzer
             settings.Controls.Add(roundTbl);
 
             var bRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, S(8)) };
-            bRow.Controls.Add(new Label { Text = "성취도 경계 표시 범위: ±", AutoSize = true, Padding = new Padding(S(4), S(8), 0, 0) });
+            bRow.Controls.Add(new SmoothLabel { Font = BaseFont, Text = "성취도 경계 표시 범위: ±", AutoSize = true, Padding = new Padding(S(4), S(8), 0, 0) });
             _numBoundary = MakeNum(1); _numBoundary.DecimalPlaces = 1; _numBoundary.Increment = 0.5m; _numBoundary.Minimum = 0; _numBoundary.Maximum = 10;
             bRow.Controls.Add(_numBoundary);
-            bRow.Controls.Add(new Label { Text = "점", AutoSize = true, Padding = new Padding(S(4), S(8), 0, 0) });
+            bRow.Controls.Add(new SmoothLabel { Font = BaseFont, Text = "점", AutoSize = true, Padding = new Padding(S(4), S(8), 0, 0) });
             settings.Controls.Add(bRow);
 
-            var privacy = new Label { Text = "🔒 이 프로그램은 인터넷에 연결하지 않으며, 학생 자료는 이 컴퓨터 밖으로 나가지 않습니다.", AutoSize = true, ForeColor = Color.FromArgb(0, 112, 60), Margin = new Padding(S(4), S(8), 0, 0) };
+            var privacy = new SmoothLabel { Font = BaseFont, Text = "이 프로그램은 인터넷에 연결하지 않으며, 학생 자료는 이 컴퓨터 밖으로 나가지 않습니다.", AutoSize = true, ForeColor = Color.FromArgb(0, 112, 60), Margin = new Padding(S(4), S(8), 0, 0) };
             settings.Controls.Add(privacy);
 
             // --- 아래: 실행 ---
@@ -210,10 +214,10 @@ namespace NeisAnalyzer
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(150)));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(200)));
-            _btnRun = MakeButton("▶  분석 시작", 210, true); _btnRun.Click += async (s, e) => await RunAnalysis();
+            _btnRun = MakeButton("분석 시작", 210, true); _btnRun.Click += async (s, e) => await RunAnalysis();
             _btnOpen = MakeButton("결과 파일 열기", 170, false); _btnOpen.Enabled = false; _btnOpen.Click += (s, e) => { if (_lastOutput != null && File.Exists(_lastOutput)) Process.Start(new ProcessStartInfo(_lastOutput) { UseShellExecute = true }); };
             _btnOpenFolder = MakeButton("폴더 열기", 140, false); _btnOpenFolder.Enabled = false; _btnOpenFolder.Click += (s, e) => { if (_lastOutput != null && File.Exists(_lastOutput)) Process.Start("explorer.exe", "/select,\"" + _lastOutput + "\""); };
-            _status = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Blue, Padding = new Padding(S(12), 0, 0, 0) };
+            _status = new SmoothLabel { Font = BaseFont, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = DeepGreen, Padding = new Padding(S(12), 0, 0, 0) };
             _progress = new ProgressBar { Dock = DockStyle.Fill, Style = ProgressBarStyle.Marquee, Visible = false, Margin = new Padding(0, S(20), 0, S(20)) };
             bottom.Controls.Add(_btnRun, 0, 0); bottom.Controls.Add(_btnOpen, 1, 0); bottom.Controls.Add(_btnOpenFolder, 2, 0); bottom.Controls.Add(_status, 3, 0); bottom.Controls.Add(_progress, 4, 0);
             root.Controls.Add(bottom, 0, 2); root.SetColumnSpan(bottom, 2);
@@ -221,28 +225,28 @@ namespace NeisAnalyzer
             RefreshAll();
         }
 
-        Label SectionLabel(string t) => new Label { Text = t, Font = BoldFont, ForeColor = Blue, AutoSize = true, Margin = new Padding(0, 0, 0, S(8)) };
-        Label SmallLabel(string t) => new Label { Text = t, AutoSize = true, Margin = new Padding(S(2), S(4), 0, S(2)), ForeColor = Color.FromArgb(64, 64, 64) };
+        Label SectionLabel(string t) => new SmoothLabel { Text = t, Font = BoldFont, ForeColor = DeepGreen, AutoSize = true, Margin = new Padding(0, 0, 0, S(8)) };
+        Label SmallLabel(string t) => new SmoothLabel { Font = BaseFont, Text = t, AutoSize = true, Margin = new Padding(S(2), S(4), 0, S(2)), ForeColor = Color.FromArgb(64, 64, 64) };
         Button MakeButton(string text, int width, bool primary)
         {
-            var b = new Button { Text = text, Width = S(width), Height = S(44), FlatStyle = FlatStyle.Flat, Font = BoldFont, Margin = new Padding(0, 0, S(10), 0), Cursor = Cursors.Hand };
+            var b = new SmoothButton { Text = text, Width = S(width), Height = S(44), FlatStyle = FlatStyle.Flat, Font = BoldFont, Margin = new Padding(0, 0, S(10), 0), Cursor = Cursors.Hand };
             if (primary) { b.BackColor = Accent; b.ForeColor = Color.White; b.FlatAppearance.BorderSize = 0; }
-            else { b.BackColor = Color.White; b.ForeColor = Blue; b.FlatAppearance.BorderColor = Accent; }
+            else { b.BackColor = Color.White; b.ForeColor = DeepGreen; b.FlatAppearance.BorderColor = Accent; }
             // 사용할 수 없을 때는 회색으로 보이게
             b.EnabledChanged += (s, e) =>
             {
                 if (primary) b.BackColor = b.Enabled ? Accent : Color.FromArgb(180, 180, 180);
-                else { b.ForeColor = b.Enabled ? Blue : Color.Gray; b.FlatAppearance.BorderColor = b.Enabled ? Accent : Color.LightGray; }
+                else { b.ForeColor = b.Enabled ? DeepGreen : Color.Gray; b.FlatAppearance.BorderColor = b.Enabled ? Accent : Color.LightGray; }
             };
             return b;
         }
-        NumericUpDown MakeNum(decimal v) => new NumericUpDown { Value = v, Minimum = 0, Maximum = 100, Width = S(70), DecimalPlaces = 0, Font = BaseFont, Margin = new Padding(S(4)) };
-        ComboBox MakeCombo(string[] items, int idx) { var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(340), Font = BaseFont }; c.Items.AddRange(items); c.SelectedIndex = idx; return c; }
-        void AddRow(TableLayoutPanel t, string label, Control c) { int r = t.RowCount++; t.Controls.Add(new Label { Text = label, AutoSize = true, Padding = new Padding(S(4), S(8), S(8), 0) }, 0, r); t.Controls.Add(c, 1, r); }
+        NumericUpDown MakeNum(decimal v) => new NumericUpDown { Value = v, Minimum = 0, Maximum = 100, Width = S(70), DecimalPlaces = 0, Font = InputFont, Margin = new Padding(S(4)) };
+        ComboBox MakeCombo(string[] items, int idx) { var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(340), Font = InputFont }; c.Items.AddRange(items); c.SelectedIndex = idx; return c; }
+        void AddRow(TableLayoutPanel t, string label, Control c) { int r = t.RowCount++; t.Controls.Add(new SmoothLabel { Font = BaseFont, Text = label, AutoSize = true, Padding = new Padding(S(4), S(8), S(8), 0) }, 0, r); t.Controls.Add(c, 1, r); }
         DataGridView MakeGrid(string[] cols, int height)
         {
-            var g = new DataGridView { Height = S(height), Width = S(470), AllowUserToAddRows = false, AllowUserToDeleteRows = false, RowHeadersVisible = false, BackgroundColor = Color.White, BorderStyle = BorderStyle.FixedSingle, Font = BaseFont, Margin = new Padding(0, 0, 0, S(6)), AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize, EnableHeadersVisualStyles = false };
-            g.ColumnHeadersDefaultCellStyle.BackColor = Blue; g.ColumnHeadersDefaultCellStyle.ForeColor = Color.White; g.ColumnHeadersDefaultCellStyle.Font = BoldFont;
+            var g = new DataGridView { Height = S(height), Width = S(470), AllowUserToAddRows = false, AllowUserToDeleteRows = false, RowHeadersVisible = false, BackgroundColor = Color.White, BorderStyle = BorderStyle.FixedSingle, Font = InputFont, Margin = new Padding(0, 0, 0, S(6)), AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize, EnableHeadersVisualStyles = false };
+            g.ColumnHeadersDefaultCellStyle.BackColor = DeepGreen; g.ColumnHeadersDefaultCellStyle.ForeColor = Color.White; g.ColumnHeadersDefaultCellStyle.Font = InputBold;
             g.RowTemplate.Height = S(30);
             foreach (var c in cols) g.Columns.Add(c, c);
             g.Columns[0].FillWeight = 200;

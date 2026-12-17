@@ -39,6 +39,7 @@ namespace NeisAnalyzer
                 WriteIndividual(pkg, r);
                 if (r.ExamAnalyses.Any(e => e.Table != null)) WriteVerify(pkg, r);
                 WriteCriteria(pkg, r);
+                if (r.Recog != null && r.Recog.Entries.Any(e => e.Value.HasValue)) WriteRecog(pkg, r.Recog);
                 var fi = new FileInfo(path);
                 if (fi.Exists) fi.Delete();
                 pkg.SaveAs(fi);
@@ -239,6 +240,7 @@ namespace NeisAnalyzer
             s.Cells("지필고사", string.Join(", ", r.Exams));
             s.Cells(_unit, string.Join(", ", r.Classes.Select(ClassLabel)));
             s.Cells("명단 인원 / 분석 인원 / 제외 인원", $"{r.Students.Count}명 / {r.Count}명 / {r.Students.Count - r.Count}명");
+            if (r.Students.Any(x => x.HasRecog)) s.Cells("인정점을 준 학생", $"{r.Students.Count(x => x.HasRecog)}명 (분석 인원에 포함, '15.인정점' 시트 참고)");
             s.Cells("분석 일시", DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
 
             s.Section("학년 전체 최종 점수");
@@ -313,6 +315,7 @@ namespace NeisAnalyzer
                 for (int i = 0; i < r.Settings.PerfAreas.Count; i++)
                 {
                     if (st.Perf == null || i >= st.Perf.Scores.Length) vals.Add("");
+                    else if (st.RecogAreas.ContainsKey(i)) vals.Add($"인정 {st.RecogAreas[i].Value:0.00}");
                     else if (st.Perf.Exempt[i]) vals.Add("면제");
                     else vals.Add(N(st.Perf.Scores[i]));
                 }
@@ -321,6 +324,7 @@ namespace NeisAnalyzer
                 {
                     AnswerRow row;
                     if (st.Written.TryGetValue(e, out row)) { vals.Add(row.Total); vals.Add(N2(st.WrittenConverted.ContainsKey(e) ? st.WrittenConverted[e] : (double?)null)); }
+                    else if (st.RecogExams.ContainsKey(e)) { vals.Add($"인정 {st.RecogExams[e].Value:0.00}"); vals.Add(N2(st.WrittenConverted[e])); }
                     else { vals.Add(st.WrittenExemptByTable.Contains(e) ? "면제" : "결시"); vals.Add(""); }
                 }
                 vals.Add(N2(st.Final));
@@ -328,7 +332,7 @@ namespace NeisAnalyzer
                 vals.Add(st.ClassRank.HasValue ? (object)(double)st.ClassRank.Value : "");
                 vals.Add(st.Achievement ?? "");
                 vals.Add(st.BoundaryNote ?? "");
-                vals.Add(st.Included ? (st.Status == "정상" ? "" : st.Status) : "제외: " + st.Status);
+                vals.Add(st.Included ? ((st.Status == "정상" ? "" : st.Status) + (st.HasRecog ? (st.Status == "정상" ? "" : " / ") + "인정점 있음" : "")) : "제외: " + st.Status);
                 s.Cells(!st.Included ? Gray : st.Boundary ? Yellow : (Color?)null, vals.ToArray());
             }
             s.Freeze(hr, WhoCols(r).Length);
@@ -833,9 +837,9 @@ namespace NeisAnalyzer
                 if (r.HasPerf) hdr.Add("수행 합계");
                 foreach (var e in r.Exams) { hdr.Add(e + " 원점수"); hdr.Add(e + " 환산"); }
                 hdr.AddRange(new[] { "최종 점수", "성취도", "학년 등수", _unit + " 등수" });
-                for (int i = 0; i < r.Settings.PerfAreas.Count; i++) val.Add(st.Perf == null || i >= st.Perf.Scores.Length ? "" : st.Perf.Exempt[i] ? "면제" : N(st.Perf.Scores[i]));
+                for (int i = 0; i < r.Settings.PerfAreas.Count; i++) val.Add(st.Perf == null || i >= st.Perf.Scores.Length ? "" : st.RecogAreas.ContainsKey(i) ? $"인정 {st.RecogAreas[i].Value:0.00}" : st.Perf.Exempt[i] ? "면제" : N(st.Perf.Scores[i]));
                 if (r.HasPerf) val.Add(st.PerfAllExempt ? "면제" : N(st.PerfTotal));
-                foreach (var e in r.Exams) { val.Add(st.Written.ContainsKey(e) ? (object)st.Written[e].Total : "결시/면제"); val.Add(st.WrittenConverted.ContainsKey(e) ? (object)F2(st.WrittenConverted[e]) : ""); }
+                foreach (var e in r.Exams) { val.Add(st.Written.ContainsKey(e) ? (object)st.Written[e].Total : st.RecogExams.ContainsKey(e) ? $"인정 {st.RecogExams[e].Value:0.00}" : "결시/면제"); val.Add(st.WrittenConverted.ContainsKey(e) ? (object)F2(st.WrittenConverted[e]) : ""); }
                 val.Add(N2(st.Final)); val.Add(st.Achievement ?? "-"); val.Add(st.GradeRank.HasValue ? (object)$"{st.GradeRank}/{r.Count}" : "-"); val.Add(st.ClassRank.HasValue ? (object)$"{st.ClassRank}/{r.ClassSummaries.First(c => c.ClassNo == st.ClassNo).Count}" : "-");
                 s.Header(hdr.ToArray());
                 s.Cells(val.ToArray());
@@ -884,6 +888,157 @@ namespace NeisAnalyzer
             }
             s.Widths(8, 14, 15, 12, 13, 12, 13, 10);
             s.Explain("검산");
+        }
+
+        // ===================== 15. 인정점 =====================
+        /// <summary>학업성적관리위원회 심의용 근거표만 따로 저장한다.</summary>
+        public static void WriteRecogOnly(RecogData d, string path, bool maskName)
+        {
+            using (var pkg = new ExcelPackage())
+            {
+                WriteEvidence(pkg, d, maskName);
+                var fi = new FileInfo(path); if (fi.Exists) fi.Delete();
+                pkg.SaveAs(fi);
+            }
+        }
+        static string Mask(string n) => string.IsNullOrEmpty(n) || n.Length < 2 ? n : n.Length == 2 ? n[0] + "○" : n[0] + new string('○', n.Length - 2) + n[n.Length - 1];
+
+        /// <summary>A4 세로로 바로 뽑는 심의용 근거표. 흑백으로 뽑아도 읽히게 색은 옅은 회색만 쓴다.</summary>
+        static void WriteEvidence(ExcelPackage pkg, RecogData d, bool maskName)
+        {
+            var h = d.Header;
+            var ws = pkg.Workbook.Worksheets.Add("인정점 산출 근거표");
+            ws.Cells.Style.Font.Name = "맑은 고딕"; ws.Cells.Style.Font.Size = 10; ws.View.ShowGridLines = false;
+            string[] cols = { "연번", "반", "번호", "이름", "결시한 평가와 사유", "인정\n비율", "산출식과 계산에 쓴 점수", "인정점수", "서류\n확인", "비고" };
+            double[] w = { 4.5, 3.5, 4.5, 8, 22, 6.5, 30, 8, 5, 8 };
+            int last = cols.Length, row = 1;
+            for (int i = 0; i < last; i++) ws.Column(i + 1).Width = w[i];
+            ExcelRange Line(int c1, int c2, string text, double height, bool bold = false, float size = 10, ExcelHorizontalAlignment a = ExcelHorizontalAlignment.Left)
+            {
+                var c = ws.Cells[row, c1, row, c2]; if (c2 > c1) c.Merge = true;
+                c.Value = text; c.Style.WrapText = true; c.Style.VerticalAlignment = ExcelVerticalAlignment.Center; c.Style.HorizontalAlignment = a;
+                c.Style.Font.Bold = bold; c.Style.Font.Size = size; ws.Row(row).Height = height;
+                return c;
+            }
+            void Box(ExcelRange c) { c.Style.Border.Top.Style = c.Style.Border.Bottom.Style = c.Style.Border.Left.Style = c.Style.Border.Right.Style = ExcelBorderStyle.Thin; }
+            void Gray(ExcelRange c) { c.Style.Fill.PatternType = ExcelFillStyle.Solid; c.Style.Fill.BackgroundColor.SetColor(Color.FromArgb(232, 232, 232)); }
+            var center = ExcelHorizontalAlignment.Center;
+
+            Line(1, last, "인정점 산출 근거표", 34, true, 18, center); row++;
+            Line(1, last, $"{h?.Year}학년도 {h?.Semester}학기   {h?.Grade}학년   {h?.Subject}", 22, false, 12, center); row += 2;
+            int hr = row;
+            // 쪽을 직접 나눈다: 표 머리는 명단이 이어지는 쪽에만 다시 쓰고, 평균·기준·서명은 한 덩어리로 둔다
+            const double PageHeight = 785;   // A4 세로, 92% 크기에서 한 쪽에 들어가는 높이(여유 포함)
+            double used = 34 + 22 + 15;
+            void Head() { for (int i = 0; i < last; i++) { var c = Line(i + 1, i + 1, cols[i], 32, true, 10, center); Box(c); Gray(c); } row++; used += 32; }
+            void NewPage() { ws.Row(row - 1).PageBreak = true; used = 0; }
+            Head();
+            int n = 0;
+            var list = d.Entries.Where(e => e.Value.HasValue).ToList();
+            foreach (var e in list)
+            {
+                var labels = Recog.ShortLabels(e);
+                string tail = $" → {e.Value.Value:0.00}점", calc = e.Formula.EndsWith(tail) ? e.Formula.Substring(0, e.Formula.Length - tail.Length) : e.Formula;   // 반올림한 값은 옆 칸에 있다
+                calc = calc.Replace(" = ", "\n= ");
+                if (e.Method != RecogMethod.Direct) calc += "\n" + string.Join("\n", labels.Select((l, i) => $"· {l} {Recog.Num(e.Inputs[i].Value)}{(e.Edited[i] ? " [직접 입력]" : "")}"));
+                string[] v = { (++n).ToString(), e.HomeClassNo.ToString(), e.Number.ToString(), maskName ? Mask(e.Name) : e.Name, e.Target + "\n" + e.ReasonInfo.PrintLabel,
+                    e.Method == RecogMethod.BelowLowest ? "차하점" : Recog.UsesRate(e.Method) ? Recog.Num(e.Rate.Value) + "%" : "-", calc, "", e.DocsOk ? "확인" : "", e.Memo ?? "" };
+                int lines = 2;
+                for (int i = 0; i < last; i++) lines = Math.Max(lines, v[i].Split('\n').Sum(x => Lines(x, w[i] - 1)));
+                double height = lines * 14.5 + 7;
+                if (used + height > PageHeight) { NewPage(); Head(); }
+                used += height;
+                for (int i = 0; i < last; i++)
+                {
+                    bool text = i == 4 || i == 6 || i == 9;
+                    Box(Line(i + 1, i + 1, v[i], height, i == 7, i == 7 ? 12 : 10, text ? ExcelHorizontalAlignment.Left : center));
+                }
+                for (int i = 0; i < 3; i++) ws.Cells[row, i + 1].Value = int.Parse(v[i]);
+                ws.Cells[row, 8].Value = e.Value.Value; ws.Cells[row, 8].Style.Numberformat.Format = "0.00";
+                row++;
+            }
+
+            var means = d.ExamMeans.Values.ToList();
+            if (list.Any(e => e.IsPerf || e.Method == RecogMethod.PerfToExam)) means.AddRange(d.AreaMeans.Where(x => x.Value.HasValue).Select(m => new RecogData.Mean { Name = "수행 · " + m.Name, Value = m.Value, Sum = m.Sum, N = m.N, Source = m.Source }));
+            double MeanHeight(RecogData.Mean m) => Math.Max(Lines(m.Name, 19), Lines(m.Source, 48)) * 14.5 + 4;
+            string[] rules = {
+                "· 인정점수 = 기준점수 × 결시 사유별 인정 비율. 마지막에 소수 셋째 자리에서 한 번만 반올림하고, 만점을 넘지 않게 했습니다.",
+                "· 인정 비율은 서울특별시교육청 2026학년도 중학교 학업성적관리 시행지침 제22조④를 기본으로 했습니다.",
+                "· '[직접 입력]'은 나이스 파일에서 읽은 값이 아니라 교사가 적은 값입니다." };
+            double RuleHeight(string t) => Lines(t, 92) * 14.5 + 3;
+            if (used + 15 + 20 + 18.5 + means.Sum(MeanHeight) + 15 + 20 + rules.Sum(RuleHeight) + 15 + 26 + 30 > PageHeight) NewPage(); else row++;
+            Line(1, last, "계산에 쓴 평균 (" + (d.RoundMeans ? "소수 둘째 자리로 반올림한 값" : "반올림하지 않고 총점 ÷ 인원 그대로 계산, 넷째 자리까지 표시") + ")", 20, true, 11); row++;
+            void MeanRow(string a, string b, string c, string src, double height, bool head)
+            {
+                var r = new[] { Line(1, 4, a, height, head), Line(5, 5, b, height, head, 10, center), Line(6, 6, c, height, head, 10, center), Line(7, last, src, height, head) };
+                foreach (var x in r) { Box(x); if (head) Gray(x); }
+                row++;
+            }
+            MeanRow("평가", "평균 (총점 ÷ 인원)", "인원", "자료", 18.5, true);
+            foreach (var m in means) MeanRow(m.Name, $"{Recog.Num(m.Value ?? 0)} ({Recog.Num(m.Sum)} ÷ {m.N})", m.N + "명", m.Source, MeanHeight(m), false);
+            row++;
+            Line(1, last, "산출 기준", 20, true, 11); row++;
+            foreach (var t in rules) { Line(1, last, t, RuleHeight(t)); row++; }
+            row++;
+            Line(1, last, "20      년        월        일", 26, false, 11, center); row++;
+            Line(1, last, "작성 교사                         (서명)            확인                         (서명)", 30, false, 11, center);
+
+            var p = ws.PrinterSettings;
+            p.PaperSize = ePaperSize.A4; p.Orientation = eOrientation.Portrait; p.Scale = 92; p.HorizontalCentered = true;
+            p.LeftMargin = p.RightMargin = 0.4m; p.TopMargin = 0.5m; p.BottomMargin = 0.6m; p.HeaderMargin = p.FooterMargin = 0.3m;
+            p.PrintArea = ws.Cells[1, 1, row, last];
+            ws.HeaderFooter.OddFooter.CenteredText = ExcelHeaderFooter.PageNumber + " / " + ExcelHeaderFooter.NumberOfPages;
+            ws.View.FreezePanes(hr + 1, 1);
+        }
+
+        /// <summary>결과 파일 속 '15.인정점' 시트 (선생님이 화면에서 확인하는 용도)</summary>
+        static void WriteRecog(ExcelPackage pkg, RecogData d)
+        {
+            var h = d.Header;
+            var s = new Sheet(pkg, "15.인정점", $"{h?.Year}학년도 {h?.Semester}학기 {h?.Grade}학년 {h?.Subject} 인정점 산출 근거표", "결시한 평가마다 한 줄입니다. 학업성적관리위원회 심의와 학교장 결재를 받은 뒤 나이스에 입력하세요.");
+            var list = d.Entries.Where(e => e.Value.HasValue).ToList();
+            bool neis = list.Any(e => e.Neis.HasValue);
+            var cols = new List<string> { "연번", "반", "번호", "이름", "결시한 평가", "결시 사유", "인정 비율", "계산 방법", "계산에 쓴 점수", "산출식", "인정점수", "증빙서류·승인" };
+            if (neis) { cols.Add("나이스 인정점"); cols.Add("비교"); }
+            cols.Add("비고");
+            int hr = s.Header(cols.ToArray());
+            int n = 0;
+            double[] w = { 5, 5, 6, 10, 20, 26, 8, 21, 36, 34, 9, 12 };
+            foreach (var e in list)
+            {
+                var labels = Recog.InputLabels(e);
+                string used = e.Method == RecogMethod.Direct ? "-" : string.Join("\n", labels.Select((l, i) => $"{l} {Recog.Num(e.Inputs[i].Value)}{(e.Edited[i] ? " (직접 입력)" : "")}"));
+                var v = new List<object> { (double)++n, (double)e.HomeClassNo, (double)e.Number, e.Name, e.Target, e.ReasonInfo.PrintLabel,
+                    e.Method == RecogMethod.BelowLowest ? "차하점" : Recog.UsesRate(e.Method) ? Recog.Num(e.Rate.Value) + "%" : "-", Recog.MethodName(e.Method), used, e.Formula, F2(e.Value.Value), e.DocsOk ? "확인" : "확인 전" };
+                if (neis) { v.Add(N2(e.Neis)); v.Add(e.NeisResult); }
+                v.Add(e.Memo ?? "");
+                s.Cells(v.ToArray());
+                int row = s.Row - 1;
+                for (int c = 1; c <= v.Count; c++) { s.Ws.Cells[row, c].Style.WrapText = true; s.Ws.Cells[row, c].Style.VerticalAlignment = ExcelVerticalAlignment.Center; }
+                s.Bold(row, 11);
+                if (!e.DocsOk) s.Fill(row, 12, Yellow);
+                if (neis && e.Neis.HasValue) s.Fill(row, 14, e.NeisResult == "일치" ? Green : e.NeisResult.StartsWith("다름") ? Red : Yellow);
+                int lines = Math.Max(Math.Max(used.Split('\n').Sum(x => Lines(x, w[8])), Lines(e.Formula, w[9])), Math.Max(Math.Max(Lines(e.ReasonInfo.PrintLabel, w[5]), Lines(e.Target, w[4])), Math.Max(Lines(Recog.MethodName(e.Method), w[7]), Lines(e.Memo, 18))));
+                s.Ws.Row(row).Height = Math.Max(20, lines * 14.5 + 6);
+            }
+            if (n == 0) s.Text("계산이 끝난 인정점이 없습니다.");
+            for (int i = 0; i < w.Length; i++) s.Ws.Column(i + 1).Width = w[i];
+            if (neis) { s.Ws.Column(13).Width = 9; s.Ws.Column(14).Width = 12; s.Ws.Column(15).Width = 20; } else s.Ws.Column(13).Width = 20;
+
+            s.Section("계산에 쓴 평균 (응시생 기준, " + (d.RoundMeans ? "소수 둘째 자리로 반올림" : "반올림하지 않음, 화면에는 넷째 자리까지 표시") + ")");
+            void MeanRow(params string[] t) { for (int i = 0; i < t.Length; i++) s.Ws.Cells[s.Row, new[] { 1, 6, 7, 8 }[i]].Value = t[i]; s.Row++; }
+            MeanRow("평가", "평균 (총점 ÷ 인원)", "", "자료"); s.Ws.Row(s.Row - 1).Style.Font.Bold = true;
+            foreach (var m in d.ExamMeans.Values) MeanRow(m.Name, $"{Recog.Num(m.Value ?? 0)} ({Recog.Num(m.Sum)} ÷ {m.N})", "", m.Source);
+            foreach (var m in d.AreaMeans.Where(x => x.Value.HasValue)) MeanRow("수행 · " + m.Name, $"{Recog.Num(m.Value ?? 0)} ({Recog.Num(m.Sum)} ÷ {m.N})", "", m.Source);
+
+            s.Section("산출 기준");
+            s.Text("• 인정점수 = 기준점수 × 결시 사유별 인정 비율. 마지막에 소수 셋째 자리에서 한 번만 반올림해 둘째 자리까지 구하고, 만점을 넘지 않게 했습니다.");
+            s.Text("• 인정 비율은 서울특별시교육청 2026학년도 중학교 학업성적관리 시행지침 제22조④를 처음 값으로 썼습니다.");
+            s.Text("• 최하점의 차하점은 최하점에서 선생님이 입력한 점수를 뺀 값이며, 0점보다 낮아지지 않습니다.");
+            s.Text("• '(직접 입력)' 표시는 파일에서 읽은 값이 아니라 선생님이 적은 값입니다.");
+            var todo = d.Entries.Where(e => !e.Value.HasValue && !e.Skipped).ToList();
+            if (todo.Count > 0) { s.Section("아직 계산하지 않은 학생"); foreach (var e in todo) s.Text($"• {e.HomeClassNo}반 {e.Number}번 {e.Target}: {e.Problem}", false, Color.FromArgb(192, 0, 0)); }
+            s.Freeze(hr); s.RepeatHeader(hr);
         }
 
         // ===================== 14. 분석 기준 안내 =====================

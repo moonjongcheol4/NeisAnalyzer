@@ -74,6 +74,7 @@ namespace NeisAnalyzer
         public List<ItemInfo> Items = new List<ItemInfo>();
         public double ChoiceMax, EssayMax, EtcMax, TotalMax;
         public List<AnswerRow> Rows = new List<AnswerRow>();
+        public List<AnswerRow> Absent = new List<AnswerRow>();   // 이름은 있지만 점수와 답이 모두 빈칸인 학생(결시로 본다). 0점과 구별한다
         public List<string> Warnings = new List<string>();
         public int MixedCount;     // 파일의 반(강의실) 번호와 다른 반 학생 수 → 0보다 크면 고교학점제 강의실 파일
     }
@@ -164,6 +165,8 @@ namespace NeisAnalyzer
         public double BoundaryRange = 1.0;     // 성취도 경계 표시 범위(±점)
         public double EasyCut = 0.8, HardCut = 0.5;   // 난이도 구분(정답률)
         public double ClassItemGap = 0.15;     // 반별 문항 정답률이 학년보다 이만큼 낮으면 강조
+        public RecogData Recog;                // 인정점 (없으면 null). 계산까지 끝난 것만 점수에 들어간다
+        public IEnumerable<RecogEntry> Recogs => Recog == null ? Enumerable.Empty<RecogEntry>() : Recog.Entries;
         public double PerfRatioSum => PerfAreas.Sum(a => a.Ratio);
         public string ExamOrderKey(string exam)
         {

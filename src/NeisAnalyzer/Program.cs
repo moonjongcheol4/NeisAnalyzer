@@ -25,6 +25,15 @@ namespace NeisAnalyzer
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            if (args.Length >= 2 && args[0] == "--ui-recog")   // 자동 시험용: 파일을 넣고 인정점 창까지 연다
+            {
+                float sc = 0;
+                if (args.Length >= 3) float.TryParse(args[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out sc);
+                var f = new MainForm(sc);
+                f.Shown += (s, e) => { f.AddPaths(new[] { args[1] }); f.BeginInvoke((Action)f.OpenRecog); };
+                Application.Run(f);
+                return 0;
+            }
             if (args.Length >= 4 && args[0] == "--ui-test")
             {
                 float scale = 0;

@@ -27,6 +27,8 @@ namespace NeisAnalyzer
         readonly List<DetectedFile> _files = new List<DetectedFile>();
         AnalysisSettings _settings;
         string _lastOutput;
+        List<RecogEntry> _recogs = new List<RecogEntry>();   // 인정점 입력 (프로그램을 끄면 사라진다. 저장은 인정점 창에서)
+        bool _recogDirty;
 
         // 화면 요소
         Panel _dropZone; Label _dropLabel;
@@ -37,7 +39,7 @@ namespace NeisAnalyzer
         ComboBox _cmbCutMode;
         ComboBox _cmbWrittenDec, _cmbFinalDec, _cmbBasis;
         Label _ratioSum, _status;
-        Button _btnRun, _btnOpen, _btnOpenFolder, _btnClear, _btnPick;
+        Button _btnRecog, _btnRun, _btnOpen, _btnOpenFolder, _btnClear, _btnPick;
         ProgressBar _progress;
 
         public MainForm() : this(0) { }
@@ -120,7 +122,7 @@ namespace NeisAnalyzer
             left.Controls.Add(_dropZone, 0, 0);
 
             var btnRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0) };
-            _btnPick = MakeButton("파일 선택...", 150, false); _btnPick.Click += (s, e) => PickFiles();
+            _btnPick = MakeButton("파일 선택", 150, false); _btnPick.Click += (s, e) => PickFiles();
             _btnClear = MakeButton("목록 비우기", 130, false); _btnClear.Click += (s, e) => { _files.Clear(); RefreshAll(); };
             btnRow.Controls.Add(_btnPick); btnRow.Controls.Add(_btnClear);
             left.Controls.Add(btnRow, 0, 1);
@@ -208,18 +210,20 @@ namespace NeisAnalyzer
             settings.Controls.Add(privacy);
 
             // --- 아래: 실행 ---
-            var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1 };
-            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(220)));
+            var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1 };
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(180)));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(190)));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(180)));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(150)));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(200)));
-            _btnRun = MakeButton("분석 시작", 210, true); _btnRun.Click += async (s, e) => await RunAnalysis();
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(110)));
+            _btnRecog = MakeButton("인정점 부여", 180, false); _btnRecog.Click += (s, e) => OpenRecog();
+            _btnRun = MakeButton("분석 시작", 170, true); _btnRun.Click += async (s, e) => await RunAnalysis();
             _btnOpen = MakeButton("결과 파일 열기", 170, false); _btnOpen.Enabled = false; _btnOpen.Click += (s, e) => { if (_lastOutput != null && File.Exists(_lastOutput)) Process.Start(new ProcessStartInfo(_lastOutput) { UseShellExecute = true }); };
             _btnOpenFolder = MakeButton("폴더 열기", 140, false); _btnOpenFolder.Enabled = false; _btnOpenFolder.Click += (s, e) => { if (_lastOutput != null && File.Exists(_lastOutput)) Process.Start("explorer.exe", "/select,\"" + _lastOutput + "\""); };
             _status = new SmoothLabel { Font = BaseFont, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = DeepGreen, Padding = new Padding(S(12), 0, 0, 0) };
             _progress = new ProgressBar { Dock = DockStyle.Fill, Style = ProgressBarStyle.Marquee, Visible = false, Margin = new Padding(0, S(20), 0, S(20)) };
-            bottom.Controls.Add(_btnRun, 0, 0); bottom.Controls.Add(_btnOpen, 1, 0); bottom.Controls.Add(_btnOpenFolder, 2, 0); bottom.Controls.Add(_status, 3, 0); bottom.Controls.Add(_progress, 4, 0);
+            bottom.Controls.Add(_btnRun, 0, 0); bottom.Controls.Add(_btnRecog, 1, 0); bottom.Controls.Add(_btnOpen, 2, 0); bottom.Controls.Add(_btnOpenFolder, 3, 0); bottom.Controls.Add(_status, 4, 0); bottom.Controls.Add(_progress, 5, 0);
             root.Controls.Add(bottom, 0, 2); root.SetColumnSpan(bottom, 2);
 
             RefreshAll();
@@ -310,8 +314,6 @@ namespace NeisAnalyzer
             _fileList.EndUpdate();
 
             var warnings = _files.Count == 0 ? new List<string>() : Analyzer.CheckFiles(_files);
-            _warnBox.Text = warnings.Count == 0 ? (_files.Count == 0 ? "" : "문제가 없습니다. 설정을 확인하고 [분석 시작]을 누르세요.") : string.Join(Environment.NewLine, warnings.Select(w => "⚠ " + w));
-
             // 설정 기본값 (파일 구성이 바뀔 때마다 다시 읽는다)
             _settings = Analyzer.DefaultSettings(_files);
             _perfGrid.Rows.Clear();
@@ -319,6 +321,8 @@ namespace NeisAnalyzer
             _examGrid.Rows.Clear();
             foreach (var e in _settings.ExamRatios) _examGrid.Rows.Add(e.Key, e.Value.ToString("0.##"));
             UpdateRatioSum();
+            _fileWarnings = warnings;
+            ShowWarnings(UpdateRecogButton());
 
             int answers = _files.Count(f => f.Kind == NeisFileKind.AnswerSheet), perfs = _files.Count(f => f.Kind == NeisFileKind.PerfSheet), tables = _files.Count(f => f.Kind == NeisFileKind.ScoreTable), infos = _files.Count(f => f.Kind == NeisFileKind.ItemInfoSheet);
             _btnRun.Enabled = answers > 0 || perfs > 0;
@@ -358,7 +362,59 @@ namespace NeisAnalyzer
             s.FinalDecimals = 2 - _cmbFinalDec.SelectedIndex;
             s.Basis = _cmbBasis.SelectedIndex == 0 ? AchievementBasis.RoundedInteger : AchievementBasis.FinalScore;
             s.BoundaryRange = (double)_numBoundary.Value;
+            if (_recogs.Count > 0) s.Recog = RecogData.Build(_files, s, _recogs);
             return s;
+        }
+
+        // ===================== 인정점 =====================
+        /// <summary>단추에 "아직 사유를 안 고른 결시생" 수를 보여 준다.</summary>
+        int UpdateRecogButton()
+        {
+            bool any = _files.Any(f => f.Kind == NeisFileKind.AnswerSheet || f.Kind == NeisFileKind.PerfSheet);
+            _btnRecog.Enabled = any;
+            int todo = 0;
+            if (any)
+            {
+                var d = RecogData.Build(_files, ReadSettings(), _recogs);
+                todo = d.Entries.Count(e => !e.Skipped && !e.Value.HasValue);
+            }
+            _btnRecog.Text = "인정점 부여 (선택)";   // 꼭 해야 하는 일로 보이지 않게 남은 건수는 안내 칸에만 적는다
+            return todo;
+        }
+
+        List<string> _fileWarnings = new List<string>();
+        /// <summary>'확인이 필요한 사항' 칸: 파일 경고 + 아직 처리하지 않은 결시생 안내</summary>
+        void ShowWarnings(int absent)
+        {
+            if (_files.Count == 0) { _warnBox.Text = ""; return; }
+            var lines = _fileWarnings.Select(w => "⚠ " + w).ToList();
+            if (absent > 0) lines.Add($"점수가 없는 평가가 {absent}건 있습니다(결시로 보임). 그냥 [분석 시작]을 눌러도 됩니다. 문항 분석은 시험을 본 학생으로 계산하고, 정기시험 결시생만 최종 등수에서 빠집니다. 인정점이 필요할 때만 [인정점 부여]를 누르세요.");
+            _warnBox.Text = lines.Count == 0 ? "문제가 없습니다. 설정을 확인하고 [분석 시작]을 누르세요." : string.Join(Environment.NewLine, lines);
+        }
+
+        public void OpenRecog()
+        {
+            var s = ReadSettings();
+            var d = RecogData.Build(_files, s, _recogs);
+            if (d.Header == null) return;
+            using (var f = new RecogForm(d, _scale, BaseFont, BoldFont, TitleFont, InputFont, InputBold, Icon, Path.GetDirectoryName(_files[0].Path)))
+            {
+                f.ShowDialog(this);
+                // 다른 과목 입력은 남겨 두고, 지금 과목 입력만 바꾼다
+                _recogs = _recogs.Where(x => x.Sig != d.Sig).Concat(d.Entries.Where(x => x.Reason != null || x.Added)).ToList();
+                if (f.Changed) _recogDirty = !f.Saved;
+            }
+            ShowWarnings(UpdateRecogButton());
+            int done = d.Entries.Count(e => e.Value.HasValue), todo = d.Entries.Count(e => !e.Skipped && !e.Value.HasValue);
+            if (d.Entries.Count > 0) SetStatus($"인정점 {done}건 계산됨" + (todo > 0 ? $", {todo}건 남음" : "") + ". [분석 시작]을 누르면 최종 점수에 들어갑니다.");
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (e.CloseReason == CloseReason.UserClosing && _recogDirty && _recogs.Count > 0 &&
+                MessageBox.Show(this, "저장하지 않은 인정점 입력이 있습니다. 끄면 입력한 내용이 사라집니다.\n그래도 끌까요?\n\n(저장하려면 [아니요]를 누르고, 인정점 창에서 [입력 저장]을 누르세요.)", "인정점 입력", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                e.Cancel = true;
+            base.OnFormClosing(e);
         }
 
         // ===================== 분석 실행 =====================
@@ -415,8 +471,10 @@ namespace NeisAnalyzer
             bool? verify = result.ExamAnalyses.Any(e => e.Table != null) ? result.ExamAnalyses.Where(e => e.Table != null).All(e => e.VerifyAllMatch == true) : (bool?)null;
             string vmsg = verify == null ? "일람표가 없어 검산은 생략했습니다." : verify == true ? "검산: 나이스 일람표와 모두 일치 ✔" : "검산: 일람표와 다른 항목이 있습니다. '13.검산' 시트를 확인하세요.";
             SetStatus($"완료 ({sw.Elapsed.TotalSeconds:0.0}초) — 분석 {result.Count}명, 제외 {result.Students.Count - result.Count}명. {vmsg}");
-            if (result.Warnings.Count > 0)
-                _warnBox.Text = string.Join(Environment.NewLine, result.Warnings.Select(w => "⚠ " + w));
+            var after = result.Warnings.Select(w => "⚠ " + w).ToList();
+            int absent = UpdateRecogButton();
+            if (absent > 0) after.Add($"점수가 없는 평가 {absent}건은 빼고 계산했습니다. 문항 분석은 시험을 본 학생만으로 계산되어 그대로 보셔도 됩니다. 정기시험 결시생은 최종 등수에서 빠졌습니다.");
+            if (after.Count > 0) _warnBox.Text = string.Join(Environment.NewLine, after);
             return result;
         }
     }

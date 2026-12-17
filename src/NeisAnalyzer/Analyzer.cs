@@ -34,6 +34,9 @@ namespace NeisAnalyzer
         public int BlankCount;           // 무표기 수(모든 고사 합)
         public double? WrittenRawSum;    // 지필 원점수 합(고사가 둘이면 평균 아님, 합)
         public double? PerfPercent, WrittenPercent, PerfWrittenGap, PerfWrittenGapAdj;
+        public Dictionary<string, RecogEntry> RecogExams = new Dictionary<string, RecogEntry>();   // 고사명 → 인정점
+        public Dictionary<int, RecogEntry> RecogAreas = new Dictionary<int, RecogEntry>();         // 수행 영역 순번 → 인정점
+        public bool HasRecog => RecogExams.Count + RecogAreas.Count > 0;
 
         public string Key => HomeClassNo + "/" + Number;   // 행정반/번호 = 학년 안에서 유일한 학생 식별자
         public string Label => Lecture ? $"{HomeClassNo}반 {Number}번 {Name}({ClassNo}강의실)" : $"{ClassNo}반 {Number}번 {Name}";
@@ -142,6 +145,7 @@ namespace NeisAnalyzer
         public double? PerfWrittenCorr;
         public double AvgPerfWrittenGap;
         public List<string> FileList = new List<string>();
+        public RecogData Recog;                              // 인정점 자료(없으면 null)
     }
 
     // ===================== 계산 엔진 =====================
@@ -251,7 +255,7 @@ namespace NeisAnalyzer
 
         public static AnalysisResult Analyze(IList<DetectedFile> files, AnalysisSettings s)
         {
-            var r = new AnalysisResult { Settings = s };
+            var r = new AnalysisResult { Settings = s, Recog = s.Recog };
             r.Warnings.AddRange(CheckFiles(files));
             var ok = files.Where(f => f.Kind != NeisFileKind.Unknown).ToList();
             r.FileList = files.Select(f => $"{System.IO.Path.GetFileName(f.Path)} → {f.Label}").ToList();
@@ -270,7 +274,7 @@ namespace NeisAnalyzer
             // 중학교: 학생의 반 = 파일의 반. 고교학점제: 파일은 강의실(수업 집단)이고 학생의 반은 행정반.
             // 강의실 모드에서는 모든 "반별" 비교를 강의실 단위로 하고, 학생은 행정반/번호로 식별한다.
             r.LectureMode = IsLectureMode(ok);
-            foreach (var a in answers.Values) foreach (var row in a.Rows) row.ClassNo = r.LectureMode ? a.ClassNo : row.HomeClassNo;
+            foreach (var a in answers.Values) foreach (var row in a.Rows.Concat(a.Absent)) row.ClassNo = r.LectureMode ? a.ClassNo : row.HomeClassNo;
             foreach (var p in perfs.Values) foreach (var row in p.Rows) row.ClassNo = r.LectureMode ? p.ClassNo : row.HomeClassNo;
 
             // ---------- 학생 명단 합치기 ----------
@@ -307,6 +311,8 @@ namespace NeisAnalyzer
                     var st = Get(row.ClassNo, row.HomeClassNo, row.Number, row.StudentId, row.Name, kv.Key.Item1 + " 정오표");
                     st.Written[kv.Key.Item1] = row;
                 }
+            foreach (var kv in answers)   // 이름만 있고 점수가 빈칸인 학생도 명단에는 넣는다(점수는 없음)
+                foreach (var row in kv.Value.Absent) Get(row.ClassNo, row.HomeClassNo, row.Number, row.StudentId, row.Name, kv.Key.Item1 + " 정오표");
             foreach (var t in tables)
                 if (!r.LectureMode)   // 강의실 모드에서는 일람표의 번호가 행정반 번호와 섞여 학생을 특정할 수 없다
                 foreach (var cls in t.Value.Cells)
@@ -320,15 +326,22 @@ namespace NeisAnalyzer
 
             // ---------- 학생별 점수 ----------
             int areaCount = s.PerfAreas.Count;
+            foreach (var e in s.Recogs.Where(x => x.Value.HasValue))
+            {
+                var st = r.Students.FirstOrDefault(x => x.Key == e.Key && x.Name == e.Name);
+                if (st == null) continue;
+                if (e.IsPerf) { int ai = s.PerfAreas.FindIndex(a => a.Name == e.AreaName); if (ai >= 0 && st.Perf != null && ai < st.Perf.Scores.Length) st.RecogAreas[ai] = e; }
+                else if (r.Exams.Contains(e.Exam)) { st.RecogExams[e.Exam] = e; st.Written.Remove(e.Exam); }
+            }
             foreach (var st in r.Students)
             {
                 var reasons = new List<string>();
                 // 수행
                 if (st.Perf != null)
                 {
-                    int exempt = st.Perf.Exempt.Count(e => e);
+                    int exempt = Enumerable.Range(0, st.Perf.Exempt.Length).Count(i => st.Perf.Exempt[i] && !st.RecogAreas.ContainsKey(i));
                     int blank = 0;
-                    for (int i = 0; i < st.Perf.Scores.Length; i++) if (!st.Perf.Scores[i].HasValue && !st.Perf.Exempt[i]) blank++;
+                    for (int i = 0; i < st.Perf.Scores.Length; i++) if (!st.Perf.Scores[i].HasValue && !st.Perf.Exempt[i] && !st.RecogAreas.ContainsKey(i)) blank++;
                     st.PerfAllExempt = exempt > 0 && exempt == st.Perf.Scores.Length;
                     st.PerfPartialExempt = exempt > 0 && !st.PerfAllExempt;
                     st.PerfMissingArea = blank > 0;
@@ -336,6 +349,9 @@ namespace NeisAnalyzer
                     st.PerfTotal = st.PerfAllExempt ? (double?)null : (st.Perf.Total ?? sum);
                     if (st.Perf.Total.HasValue && Math.Abs(st.Perf.Total.Value - sum) > 0.001)
                         r.Warnings.Add($"{st.Label}: 수행 영역 점수 합({sum})이 나이스 합계({st.Perf.Total})와 다릅니다. 나이스 합계를 사용했습니다.");
+                    // 수행 인정점: 원래 적혀 있던 점수 대신 인정점을 더한다
+                    foreach (var ra in st.RecogAreas)
+                        st.PerfTotal = Rounding.Round((st.PerfTotal ?? 0) - (st.Perf.Scores[ra.Key] ?? 0) + ra.Value.Value.Value, 2);
                     if (st.PerfPartialExempt) st.Flags.Add("수행 일부 영역 면제(합계는 나이스 값 그대로)");
                     if (st.PerfMissingArea) st.Flags.Add("수행 점수가 비어 있는 영역 있음");
                 }
@@ -355,6 +371,14 @@ namespace NeisAnalyzer
                         convSum += conv;
                         st.WrittenRawSum = (st.WrittenRawSum ?? 0) + row.Total;
                         st.BlankCount += row.Answers.Count(a => a == "-");
+                    }
+                    else if (st.RecogExams.ContainsKey(e))
+                    {
+                        double ratio = s.ExamRatios.ContainsKey(e) ? s.ExamRatios[e] : 0;
+                        double max = answers.First(a => a.Key.Item1 == e).Value.TotalMax; if (max <= 0) max = 100;
+                        double conv = Rounding.Round(st.RecogExams[e].Value.Value / max * ratio, s.WrittenDecimals);
+                        st.WrittenConverted[e] = conv;
+                        convSum += conv;
                     }
                     else { writtenComplete = false; missingExams.Add(e); }
                 }
@@ -386,8 +410,9 @@ namespace NeisAnalyzer
                         }
                     }
                     st.Status = reasons.Count == 0 ? "정상" : string.Join(", ", reasons);
-                    if (st.PerfTotal.HasValue && r.PerfMax > 0) st.PerfPercent = st.PerfTotal.Value / r.PerfMax * 100;
-                    if (st.WrittenRawSum.HasValue)
+                    // 인정점이 있는 학생은 실제 응시 점수가 아니므로 수행·지필 비교에서 뺀다
+                    if (st.PerfTotal.HasValue && r.PerfMax > 0 && !st.HasRecog) st.PerfPercent = st.PerfTotal.Value / r.PerfMax * 100;
+                    if (st.WrittenRawSum.HasValue && !st.HasRecog)
                     {
                         double totalMax = r.Exams.Sum(e => { var f = answers.First(a => a.Key.Item1 == e).Value; return f.TotalMax > 0 ? f.TotalMax : 100; });
                         st.WrittenPercent = st.WrittenRawSum.Value / totalMax * 100;
@@ -485,7 +510,7 @@ namespace NeisAnalyzer
                 var ea = AnalyzeExam(e, answers.Where(a => a.Key.Item1 == e).ToDictionary(a => a.Key.Item2, a => a.Value), s, r);
                 ScoreTableFile t;
                 if (tables.TryGetValue(e, out t) || (tables.Count == 1 && r.Exams.Count == 1 && (t = tables.Values.First()) != null))
-                    Verify(ea, t, answers.Where(a => a.Key.Item1 == e).ToDictionary(a => a.Key.Item2, a => a.Value), r.LectureMode);
+                    Verify(ea, t, answers.Where(a => a.Key.Item1 == e).ToDictionary(a => a.Key.Item2, a => a.Value), r.LectureMode, r.Students.Where(x => x.RecogExams.ContainsKey(e)).ToDictionary(x => x.Key, x => x.RecogExams[e]));
                 r.ExamAnalyses.Add(ea);
             }
 
@@ -517,6 +542,7 @@ namespace NeisAnalyzer
             // ---------- 관심 학생 표시 ----------
             foreach (var st in r.Students)
             {
+                foreach (var re in st.RecogExams.Values.Concat(st.RecogAreas.Values)) st.Flags.Add($"인정점: {re.Target} {re.Value:0.##}점");
                 if (st.Achievement == "E") st.Flags.Add("성취도 E");
                 if (st.Boundary) st.Flags.Add("성취도 경계: " + st.BoundaryNote);
                 int itemCount = r.ExamAnalyses.Sum(x => x.Items.Count(i => i.IsChoice));
@@ -644,7 +670,7 @@ namespace NeisAnalyzer
             return found.Count == 0 ? null : "수준 역전: " + string.Join(", ", found);
         }
 
-        static void Verify(ExamAnalysis ea, ScoreTableFile t, Dictionary<int, AnswerSheetFile> byClass, bool lecture)
+        static void Verify(ExamAnalysis ea, ScoreTableFile t, Dictionary<int, AnswerSheetFile> byClass, bool lecture, Dictionary<string, RecogEntry> recogs)
         {
             ea.Table = t;
             bool all = true;
@@ -673,6 +699,13 @@ namespace NeisAnalyzer
                     {
                         AnswerRow row;
                         if (cell.Value.Exempt) { if (rows.ContainsKey(cell.Key)) ea.VerifyStudentIssues.Add($"{cls}반 {cell.Key}번: 일람표는 면제인데 정오표에 답안이 있습니다."); continue; }
+                        RecogEntry rec;
+                        if (!rows.ContainsKey(cell.Key) && recogs.TryGetValue(cls + "/" + cell.Key, out rec) && cell.Value.Score.HasValue)
+                        {
+                            // 나이스에 이미 넣은 인정점이면 정오표에는 없는 것이 정상이다
+                            if (Math.Abs(rec.Value.Value - cell.Value.Score.Value) >= 0.005) ea.VerifyStudentIssues.Add($"{cls}반 {cell.Key}번: 인정점 계산값 {rec.Value:0.00} ≠ 일람표 {cell.Value.Score}. '15.인정점' 시트를 확인하세요.");
+                            continue;
+                        }
                         if (!rows.TryGetValue(cell.Key, out row)) { ea.VerifyStudentIssues.Add($"{cls}반 {cell.Key}번: 일람표에 점수({cell.Value.Score})가 있는데 정오표에 없습니다."); all = false; continue; }
                         if (Math.Abs(row.Total - (cell.Value.Score ?? -1)) > 0.001) { ea.VerifyStudentIssues.Add($"{cls}반 {cell.Key}번 {row.Name}: 정오표 총점 {row.Total} ≠ 일람표 {cell.Value.Score}"); all = false; }
                     }
@@ -707,7 +740,13 @@ namespace NeisAnalyzer
             r.Notes.Add($"반별 문항 정답률 강조: 학년 정답률보다 {s.ClassItemGap:P0} 이상 낮은 반-문항");
             r.Notes.Add($"수행 vs 지필 차이: 두 점수를 100점 만점 비율로 바꾼 뒤 (수행 비율 − 지필 비율)을 구하고, 학년 평균 차이를 뺀 '상대 차이'가 ±{GapCut}점 이상이면 관심 학생으로 표시");
             r.Notes.Add("답지 반응 분포: 맞은 학생은 정답 번호를 고른 것으로 계산(정오표에는 틀린 학생이 고른 번호만 있음). 복수답안·무표기는 따로 집계");
-            r.Notes.Add("통계 제외 학생: 수행 전체 면제, 지필 결시·면제, 명단 불일치 학생은 평균·등수·성취도 분포에서 제외하고 '관심 학생' 시트에 사유와 함께 표시");
+            int nRec = r.Students.Count(x => x.HasRecog);
+            if (nRec > 0)
+            {
+                r.Notes.Add($"인정점: 학생 {nRec}명에게 인정점을 넣어 최종 점수를 계산했습니다(산출 근거는 '15.인정점' 시트). 이 학생들은 최종 점수의 평균·등수·성취도 분포에는 들어가고, 정기시험 평균·문항 분석·수행 대 지필 비교에는 들어가지 않습니다.");
+                r.Notes.Add("인정점수 = 기준점수 × 인정 비율. 계산 마지막에 소수 셋째 자리에서 한 번만 반올림해 둘째 자리까지 구합니다. " + (s.Recog != null && s.Recog.RoundMeans ? "평균은 소수 둘째 자리로 반올림한 값을 썼습니다(지침 예시 방식)." : "평균은 반올림하지 않고 총점 ÷ 인원 그대로 썼습니다."));
+            }
+            r.Notes.Add("통계 제외 학생: 수행 전체 면제, 인정점이 없는 지필 결시·면제, 명단 불일치 학생은 평균·등수·성취도 분포에서 제외하고 '관심 학생' 시트에 사유와 함께 표시");
         }
 
         static void BuildHighlights(AnalysisResult r)

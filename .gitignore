@@ -15,3 +15,7 @@ dist/
 !tests/sample-midterm/*.xlsx
 !tests/sample-subject-total/*.xlsx
 !tests/sample-lecture/*.xlsx
+!tests/sample-recog/*.xlsx
+
+# 인정점 입력 파일(학생 이름·사유가 들어 있음)
+인정점입력*.json

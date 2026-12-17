@@ -237,6 +237,7 @@ namespace NeisAnalyzer
 
             // 학교에 따라 "반/번호, 학번" 순서이거나 "학번, 반/번호" 순서로 나오므로 첫 학생 줄을 보고 정한다
             int classCol; LocateKeyCols(g, ptsRow + 1, hdrCol, out classCol, out idCol);
+            int noTotal = 0; var zeroBlank = new List<string>();
             for (int r = ptsRow + 1; r <= g.MaxRow; r++)
             {
                 var key = g.Text(r, classCol);
@@ -257,14 +258,28 @@ namespace NeisAnalyzer
                     Total = g.Num(r, totalCol) ?? 0,
                 };
                 if (row.HomeClassNo != f.ClassNo) f.MixedCount++;   // 고교학점제: 강의실에 여러 반 학생이 섞여 있음 (경고 아님)
+                // 빈칸은 0점이 아니다: 답도 점수도 없으면 결시로 보고 평균·문항 분석에서 뺀다
+                bool answered = row.Answers.Any(a => Regex.IsMatch(a, @"^[.0-9A-Za-z]+$"));
+                bool noScore = !g.Num(r, totalCol).HasValue, noPart = !g.Num(r, choiceCol).HasValue && !(essayCol > 0 && g.Num(r, essayCol).HasValue) && !(etcCol > 0 && g.Num(r, etcCol).HasValue);
+                if (noScore && !answered && (noPart || row.ChoiceScore + row.EssayScore + row.EtcScore == 0)) { f.Absent.Add(row); continue; }
+                if (!noScore && row.Total == 0 && !answered) zeroBlank.Add($"{row.Number}번");
+
                 // 문항별 정오로 선택형 점수를 다시 계산해 파일 값과 비교
                 double recomputed = 0;
                 for (int i = 0; i < f.Items.Count; i++)
                     if (f.Items[i].IsChoice && row.Answers[i] == ".") recomputed += f.Items[i].Points;
+                if (noScore)   // 답은 있는데 총점만 빈칸: 0점으로 두지 않고 있는 점수로 채운다
+                {
+                    if (!g.Num(r, choiceCol).HasValue) row.ChoiceScore = recomputed;
+                    row.Total = row.ChoiceScore + row.EssayScore + row.EtcScore;
+                    noTotal++;
+                }
                 if (Math.Abs(recomputed - row.ChoiceScore) > 0.001)
                     f.Warnings.Add($"{row.ClassNo}반 {row.Number}번 {row.Name}: 문항 정오로 계산한 선택형 점수({recomputed})가 파일의 선택형 점수({row.ChoiceScore})와 다릅니다.");
                 f.Rows.Add(row);
             }
+            if (noTotal > 0) f.Warnings.Add($"{f.ClassNo}반 정오표: 총점이 빈칸인 학생 {noTotal}명은 선택형 정오와 적혀 있는 점수를 더해 총점으로 썼습니다." + (f.EssayMax + f.EtcMax > 0 ? " 서답형 점수가 아직 없으면 총점이 실제보다 낮으니 문항 분석만 참고하세요." : ""));
+            if (zeroBlank.Count > 0) f.Warnings.Add($"{f.ClassNo}반 정오표: {string.Join(", ", zeroBlank)}은 답이 모두 비어 있고 0점입니다. 0점 응시생으로 계산했습니다. 결시라면 나이스에서 확인하세요.");
             return f;
         }
 

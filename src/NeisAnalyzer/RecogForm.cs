@@ -54,6 +54,8 @@ namespace NeisAnalyzer
         {
             var b = new SmoothButton { Text = t, Width = S(w), Height = S(40), FlatStyle = FlatStyle.Flat, Font = _bold, Margin = new Padding(0, 0, S(8), S(6)), Cursor = Cursors.Hand };
             if (primary) { b.BackColor = Accent; b.ForeColor = Color.White; b.FlatAppearance.BorderSize = 0; } else { b.BackColor = Color.White; b.ForeColor = Deep; b.FlatAppearance.BorderColor = Accent; }
+            b.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(27, 99, 60) : Soft;   // 누르는 순간 반응
+            b.FlatAppearance.MouseDownBackColor = primary ? Color.FromArgb(20, 78, 46) : Color.FromArgb(205, 230, 214);
             b.EnabledChanged += (s, e) => { if (primary) b.BackColor = b.Enabled ? Accent : Color.FromArgb(180, 180, 180); else { b.ForeColor = b.Enabled ? Deep : Color.Gray; b.FlatAppearance.BorderColor = b.Enabled ? Accent : Color.LightGray; } };
             return b;
         }
@@ -234,7 +236,7 @@ namespace NeisAnalyzer
             r.Cells[2].Value = e.Value.HasValue ? e.Value.Value.ToString("0.00") : "";
             string st = e.Skipped ? "대상 아님" : e.Reason == null ? "사유 선택" : e.Problem != null ? "입력 필요" : e.NeisResult.StartsWith("다름") ? "나이스와 다름" : !e.DocsOk ? "서류 확인 전" : "완료";
             r.Cells[3].Value = st;
-            r.Cells[3].Style.ForeColor = st == "완료" ? Color.FromArgb(0, 112, 60) : st == "대상 아님" ? Color.Gray : st == "서류 확인 전" ? Color.FromArgb(160, 82, 0) : Color.Firebrick;
+            r.Cells[3].Style.ForeColor = st == "완료" ? Color.FromArgb(0, 112, 60) : st == "대상 아님" ? Dim : st == "서류 확인 전" ? Color.FromArgb(160, 82, 0) : Color.Firebrick;
             r.Cells[2].Style.Font = _inputBold;
         }
         void UpdateSummary()

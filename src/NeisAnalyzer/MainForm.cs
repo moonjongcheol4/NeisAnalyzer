@@ -236,6 +236,9 @@ namespace NeisAnalyzer
             var b = new SmoothButton { Text = text, Width = S(width), Height = S(44), FlatStyle = FlatStyle.Flat, Font = BoldFont, Margin = new Padding(0, 0, S(10), 0), Cursor = Cursors.Hand };
             if (primary) { b.BackColor = Accent; b.ForeColor = Color.White; b.FlatAppearance.BorderSize = 0; }
             else { b.BackColor = Color.White; b.ForeColor = DeepGreen; b.FlatAppearance.BorderColor = Accent; }
+            // 마우스를 올리면 조금, 누르는 순간 더 진하게 (손을 대자마자 반응하도록)
+            b.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(27, 99, 60) : SoftGreen;
+            b.FlatAppearance.MouseDownBackColor = primary ? Color.FromArgb(20, 78, 46) : Color.FromArgb(205, 230, 214);
             // 사용할 수 없을 때는 회색으로 보이게
             b.EnabledChanged += (s, e) =>
             {

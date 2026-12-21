@@ -83,6 +83,7 @@ namespace NeisAnalyzer
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, S(70)));
             Controls.Add(root);
+            Smooth.Apply(this);   // 깜빡임·버벅임 줄이기
 
             // --- 제목 (글자가 커져도 겹치지 않도록 모두 AutoSize) ---
             var head = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 2, Margin = new Padding(0, 0, 0, S(6)) };

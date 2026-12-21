@@ -66,6 +66,7 @@ namespace NeisAnalyzer
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50)); root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); root.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             Controls.Add(root);
+            Smooth.Apply(this);   // 깜빡임·버벅임 줄이기
 
             var head = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 1, Margin = new Padding(0, 0, 0, S(8)) };
             head.Controls.Add(L("인정점 부여", _title, Deep));
